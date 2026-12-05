@@ -1,0 +1,22 @@
+# Великі набори даних IMDb та результати роботи Spark
+imdb-data/
+imdb-results/
+*.tsv
+*.gz
+
+# Віртуальні середовища та кеш Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Середовища розробки та Jupyter
+.idea/
+.vscode/
+.ipynb_checkpoints/
+
+# Службові файли Spark / ОС
+spark-warehouse/
+derby.log
+.DS_Store
+Thumbs.db
