@@ -84,7 +84,7 @@ SCHEMA_TITLE_RATINGS = T.StructType([
 
 def create_spark_session(
     app_name: str = "IMDb_ETL_Lab4",
-    driver_memory: str = "4g",
+    driver_memory: str = "5g",
 ) -> SparkSession:
     """
     Ініціалізує та повертає локальну сесію SparkSession із заданим лімітом пам'яті.
@@ -98,6 +98,7 @@ def create_spark_session(
         .master("local[*]")
         .appName(app_name)
         .config("spark.driver.memory", driver_memory)
+        .config("spark.sql.shuffle.partitions", "32")
         .config("spark.sql.adaptive.enabled", "true")
         .getOrCreate()
     )
@@ -134,15 +135,17 @@ def read_data(
     return df
 
 
-def write_data(df: DataFrame, task_name: str) -> Path:
+def write_data(df: DataFrame, task_name: str, preview_rows: int = 0) -> Path:
     """
     Записує результат DataFrame у форматі TSV до каталогу imdb-results/<task_name>.
     Якщо на Windows відсутній winutils.exe (HADOOP_HOME), автоматично
     використовує потоковий запис через df.toLocalIterator() без Python worker-ів.
+    За потреби виводить preview_rows перших рядків із записаного результату,
+    щоб уникнути повторного обчислення важких трансформацій.
     """
     output_dir = RESULTS_DIR / task_name
     output_dir.parent.mkdir(parents=True, exist_ok=True)
-    print(f"Запис результату у: {output_dir}")
+    print(f"Запис результату у: {output_dir}", flush=True)
     try:
         df.write.csv(
             str(output_dir),
@@ -150,12 +153,14 @@ def write_data(df: DataFrame, task_name: str) -> Path:
             sep="\t",
             mode="overwrite",
         )
+        if preview_rows > 0:
+            df.show(preview_rows, truncate=False)
     except Exception as exc:
         err_text = str(exc)
         if "HADOOP_HOME" not in err_text and "winutils" not in err_text:
             raise
 
-        print("Попередження: HADOOP_HOME/winutils.exe не знайдено, виконується потоковий запис TSV.")
+        print("Попередження: HADOOP_HOME/winutils.exe не знайдено, виконується потоковий запис TSV.", flush=True)
         if output_dir.exists():
             shutil.rmtree(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -163,6 +168,7 @@ def write_data(df: DataFrame, task_name: str) -> Path:
         columns = df.columns
         out_file = output_dir / "part-00000.tsv"
         written = 0
+        sample_rows = []
         with open(out_file, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(
                 f,
@@ -172,11 +178,16 @@ def write_data(df: DataFrame, task_name: str) -> Path:
             )
             writer.writerow(columns)
             for row in df.toLocalIterator():
+                if preview_rows > 0 and len(sample_rows) < preview_rows:
+                    sample_rows.append(row)
                 writer.writerow(["" if v is None else v for v in row])
                 written += 1
 
         (output_dir / "_SUCCESS").touch()
-        print(f"Успішно записано рядків: {written} -> {out_file.name}")
+        print(f"Успішно записано рядків: {written} -> {out_file.name}", flush=True)
+        if preview_rows > 0 and sample_rows:
+            preview_df = df.sparkSession.createDataFrame(sample_rows, schema=df.schema)
+            preview_df.show(preview_rows, truncate=False)
 
     return output_dir
 
